@@ -33,16 +33,28 @@ def walk_forward(model: Forecaster, r: np.ndarray, h: int, test_start: int, refi
     return Forecast(var=var, log_mu=lmu, log_sd=lsd)
 
 
-def losses(pred_var: np.ndarray, truth_var: np.ndarray):
-    """Per-observation losses: squared/abs error on annualised vol (%), and QLIKE on variance."""
+def loss_series(pred_var: np.ndarray, truth_var: np.ndarray) -> dict:
+    """Per-observation losses.
+    Robust to the noise of the proxy:  qlike (on the variance) and mse (on the daily variance, in %^4).
+    NOT robust (kept to illustrate it):  se_vol and ae_vol, on the annualised volatility (%)."""
     p, q = np.maximum(pred_var, 1e-6), np.maximum(truth_var, 1e-6)
     vp, vq = np.sqrt(TRADING_DAYS * p), np.sqrt(TRADING_DAYS * q)
-    return (vp - vq) ** 2, np.abs(vp - vq), q / p - np.log(q / p) - 1.0
+    return {"qlike": q / p - np.log(q / p) - 1.0,
+            "mse": (p - q) ** 2,
+            "se_vol": (vp - vq) ** 2,
+            "ae_vol": np.abs(vp - vq)}
+
+
+def losses(pred_var: np.ndarray, truth_var: np.ndarray):
+    """Backward-compatible tuple: (squared error on vol, absolute error on vol, QLIKE)."""
+    d = loss_series(pred_var, truth_var)
+    return d["se_vol"], d["ae_vol"], d["qlike"]
 
 
 def summarize(pred_var, truth_var, mask) -> dict:
-    se, ae, ql = losses(pred_var[mask], truth_var[mask])
-    return {"rmse": float(np.sqrt(se.mean())), "mae": float(ae.mean()), "qlike": float(ql.mean()),
+    d = loss_series(pred_var[mask], truth_var[mask])
+    return {"qlike": float(d["qlike"].mean()), "mse": float(d["mse"].mean()),
+            "rmse": float(np.sqrt(d["se_vol"].mean())), "mae": float(d["ae_vol"].mean()),
             "n": int(mask.sum())}
 
 
